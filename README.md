@@ -66,10 +66,13 @@ See the [guide](https://github.com/bowerbird-si/laravel-go-cron/blob/main/docs/i
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-2 tests · 0 PHP fixtures (counted by `kit readme`)
+20 tests · 0 PHP fixtures · 2 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->
+## Related packages
+
+- [`laravel-rust-cron`](https://github.com/bowerbird-si/laravel-rust-cron): the Rust version of this package.
 <!-- /kit:related -->
 
 ## Contributing
