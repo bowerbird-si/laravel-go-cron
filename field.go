@@ -129,9 +129,9 @@ func (s fieldSpec) convertLiteral(value string) string {
 }
 
 // validateField validates a raw cron field value for the given position without
-// unbounded recursion and enforces [MaxListItems] and [MaxExpressionLength].
+// unbounded recursion and enforces [MaxListItems] and [MaxFieldLength].
 func (s fieldSpec) validate(value string) bool {
-	if len(value) == 0 || len(value) > MaxExpressionLength {
+	if len(value) == 0 || len(value) > MaxFieldLength {
 		return false
 	}
 
@@ -447,10 +447,8 @@ func (s fieldSpec) expandRange(expr string) []int {
 			}
 
 			// Match PHP AbstractField::getRangeForExpression:
-			// steps > rangeEnd wrap around; when step == rangeEnd (e.g. 0-59/59)
-			// expand offset..to by step so both 0 and 59 are preserved for stepping,
-			// matching PHP's isInIncrementsOfRanges and scheduleProvider.
-			if step > s.rangeEnd {
+			// steps >= rangeEnd wrap around using fullRange[step % count(fullRange)].
+			if step >= s.rangeEnd {
 				values = append(values, s.fullRangeAt(step%s.fullRangeLen()))
 			} else {
 				for v := offset; v <= to; v += step {

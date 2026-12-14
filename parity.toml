@@ -28,7 +28,7 @@ source = "self"
 
 [parity]
 level = "partial"
-verified = 2026-12-15
+verified = 2026-12-14
 
 # One row per upstream ability, all `planned` at first. Mark at least one row core = true.
 # A covered ability names specific tests or cases, for example:

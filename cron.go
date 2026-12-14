@@ -23,9 +23,13 @@ const (
 	// [WithMaxIterations] and [Expression.WithMaxIterations].
 	MaxAllowedIterations = 100_000
 
-	// MaxExpressionLength caps the length in bytes of a raw cron expression or
-	// field passed to [Parse], [ValidateField], or [Expression.WithPart].
+	// MaxExpressionLength caps the length in bytes of a raw cron expression
+	// passed to [Parse].
 	MaxExpressionLength = 1024
+
+	// MaxFieldLength caps the length in bytes of a single cron field passed to
+	// [Parse], [ValidateField], or [Expression.WithPart].
+	MaxFieldLength = 256
 
 	// MaxListItems caps the number of comma-separated items in a single cron field.
 	MaxListItems = 128

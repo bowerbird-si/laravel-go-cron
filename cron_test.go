@@ -641,6 +641,12 @@ func TestBoundsAndConcurrencySafety(t *testing.T) {
 		t.Errorf("oversized expression err = %v, want ErrInvalidExpression", err)
 	}
 
+	// Oversized single field (within MaxExpressionLength but > MaxFieldLength)
+	longField := strings.Repeat("10,", 90) + "10" // 272 bytes, 91 items <= MaxListItems
+	if _, err := cron.Parse(longField + " * * * *"); !errors.Is(err, cron.ErrInvalidField) {
+		t.Errorf("oversized single field err = %v, want ErrInvalidField", err)
+	}
+
 	// Too many list items within MaxExpressionLength
 	manyItems := strings.Repeat("1,", cron.MaxListItems) + "1 * * * *"
 	if _, err := cron.Parse(manyItems); !errors.Is(err, cron.ErrInvalidField) {
