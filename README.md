@@ -22,14 +22,26 @@ package cron_test
 
 import (
 	"fmt"
+	"time"
 
-	"github.com/bowerbird-si/laravel-go-cron"
+	cron "github.com/bowerbird-si/laravel-go-cron"
 )
 
 // The quick start: the README shows this example, and CI runs it.
 func Example() {
-	fmt.Println(cron.Version != "")
-	// Output: true
+	expr, err := cron.Parse("0 9 * * MON-FRI")
+	if err != nil {
+		panic(err)
+	}
+
+	now := time.Date(2026, 6, 12, 10, 0, 0, 0, time.UTC) // Friday 10:00 UTC
+	next, err := expr.NextRunDate(now)
+	if err != nil {
+		panic(err)
+	}
+
+	fmt.Println(expr.IsDue(now), next.Format(time.RFC3339))
+	// Output: false 2026-06-15T09:00:00Z
 }
 ```
 
@@ -56,7 +68,16 @@ Every ability is listed in [`parity.toml`](https://github.com/bowerbird-si/larav
 
 ## Installation and configuration
 
-See the [guide](https://github.com/bowerbird-si/laravel-go-cron/blob/main/docs/index.md).
+Install the module with Go 1.27 or newer:
+
+```sh
+go get github.com/bowerbird-si/laravel-go-cron
+```
+
+- Use `github.com/bowerbird-si/laravel-go-cron` directly in any Go service or CLI with zero third-party dependencies.
+- Register `github.com/bowerbird-si/laravel-go-cron/laravelcron` in `laravel.Options.Packages` for custom `@`-macro configuration, default timezone, Laravel's testable application clock (`date.Now`), and `laravelcron.Rule()` form validation.
+
+See the [guide](https://github.com/bowerbird-si/laravel-go-cron/blob/main/docs/index.md) for syntax, DST transitions, bounds, cookbook recipes, and PHP migration notes.
 
 ## Compatibility
 
@@ -67,7 +88,7 @@ See the [guide](https://github.com/bowerbird-si/laravel-go-cron/blob/main/docs/i
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-30 tests · 183 PHP fixtures · 2 fuzz targets (counted by `kit readme`)
+35 tests · 183 PHP fixtures · 2 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->
