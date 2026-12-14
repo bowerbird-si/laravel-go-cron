@@ -745,7 +745,13 @@ func setTimeHour(t time.Time, invert bool, originalUnix int64) time.Time {
 	if invert {
 		targetMin = 59
 	}
-	t = setWallTime(t.Year(), t.Month(), t.Day(), t.Hour(), targetMin, t.Location())
+	// Preserve t's DST fold when staying within the same local hour (matching PHP 8.1+ DateTime::setTime).
+	candidate := t.Add(time.Duration(targetMin-t.Minute()) * time.Minute)
+	if candidate.Hour() == t.Hour() && candidate.Minute() == targetMin && candidate.Day() == t.Day() {
+		t = candidate
+	} else {
+		t = setWallTime(t.Year(), t.Month(), t.Day(), t.Hour(), targetMin, t.Location())
+	}
 	actualUnix := t.Unix()
 	if !invert && actualUnix <= originalUnix {
 		t = t.Add(time.Hour)
