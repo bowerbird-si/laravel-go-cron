@@ -9,7 +9,7 @@ import (
 )
 
 // Version is the module version of laravel-go-cron.
-const Version = "0.0.0-dev"
+const Version = "0.1.0"
 
 // Hard bounds protecting parsing and run-date iteration against pathological or
 // untrusted inputs.
