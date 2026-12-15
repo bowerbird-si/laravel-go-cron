@@ -212,7 +212,7 @@ func (r *Registry) IsValid(expr string) bool {
 }
 
 func (r *Registry) lookup(expr string) (string, bool) {
-	if len(expr) == 0 || expr[0] != '@' || len(expr) > MaxAliasLength {
+	if !isValidAliasName(expr) {
 		return "", false
 	}
 	shortcut := strings.ToLower(expr)

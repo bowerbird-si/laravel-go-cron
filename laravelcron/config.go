@@ -68,6 +68,9 @@ func (c Config) build() (*cron.Registry, *time.Location, error) {
 
 	var defaultLoc *time.Location
 	if c.Timezone != "" {
+		if len(c.Timezone) > cron.MaxTimezoneLength {
+			return nil, nil, fmt.Errorf("invalid timezone length %d exceeds %d", len(c.Timezone), cron.MaxTimezoneLength)
+		}
 		loc, err := time.LoadLocation(c.Timezone)
 		if err != nil {
 			return nil, nil, fmt.Errorf("invalid timezone %q: %w", c.Timezone, err)

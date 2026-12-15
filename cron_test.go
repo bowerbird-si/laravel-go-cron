@@ -805,6 +805,31 @@ func TestBoundedErrorTruncationAndWithPartLengthRoundTrip(t *testing.T) {
 		t.Errorf("RegisterAlias(huge) err = %v (len=%d)", err, len(err.Error()))
 	}
 
+	// Oversized timezone names are rejected before time.LoadLocation with truncated errors.
+	every, _ := cron.Parse("* * * * *")
+	ref := time.Date(2026, 6, 15, 10, 0, 0, 0, time.UTC)
+	if _, err := every.IsDueIn(ref, huge); !errors.Is(err, cron.ErrInvalidTimezone) || len(err.Error()) > 256 {
+		t.Errorf("IsDueIn(huge tz) err = %v (len=%d)", err, len(err.Error()))
+	}
+	if _, err := every.NextRunDate(ref, cron.WithTimezone(huge)); !errors.Is(err, cron.ErrInvalidTimezone) || len(err.Error()) > 256 {
+		t.Errorf("NextRunDate(huge tz) err = %v (len=%d)", err, len(err.Error()))
+	}
+
+	// Unicode Kelvin sign U+212A ('K') must NOT fold into ASCII 'k' during alias lookup.
+	kelvinAlias := "@wee\u212aly"
+	if reg.SupportsAlias(kelvinAlias) {
+		t.Error("SupportsAlias(@wee\\u212aly) = true, want false")
+	}
+	if _, err := cron.Parse(kelvinAlias); !errors.Is(err, cron.ErrInvalidExpression) {
+		t.Errorf("Parse(@wee\\u212aly) err = %v, want ErrInvalidExpression", err)
+	}
+	if err := reg.RegisterAlias("@kcustom", "* * * * *"); err != nil {
+		t.Fatalf("RegisterAlias(@kcustom) failed: %v", err)
+	}
+	if _, err := reg.Parse("@\u212acustom"); !errors.Is(err, cron.ErrInvalidExpression) {
+		t.Errorf("reg.Parse(@\\u212acustom) err = %v, want ErrInvalidExpression", err)
+	}
+
 	// Build a valid 1,023-byte expression (<= MaxExpressionLength), then verify WithPart
 	// refuses to produce an expression that exceeds MaxExpressionLength.
 	field255 := strings.Repeat("1,", 127) + "1" // 255 bytes, 128 items (valid for minute, hour, day, month)

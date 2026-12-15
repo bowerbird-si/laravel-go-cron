@@ -80,6 +80,7 @@ Every parser and evaluator entry point enforces hard limits so untrusted express
 | `MaxFieldLength` | `256` | Maximum byte length of a single field token |
 | `MaxListItems` | `128` | Maximum comma-separated entries in one field |
 | `MaxAliasLength` | `64` | Maximum byte length of a custom alias name |
+| `MaxTimezoneLength` | `128` | Maximum byte length of an IANA timezone name |
 | `MaxAliases` | `256` | Maximum custom aliases in a single `*Registry` |
 | `MaxMultipleRunDates` | `10000` | Maximum `total` count or `WithNth` skip offset |
 

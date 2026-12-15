@@ -36,6 +36,10 @@ const (
 	// MaxAliasLength caps the length in bytes of an alias name.
 	MaxAliasLength = 64
 
+	// MaxTimezoneLength caps the length in bytes of an IANA timezone name passed
+	// to [WithTimezone] or [Expression.IsDueIn].
+	MaxTimezoneLength = 128
+
 	// MaxAliases caps the number of custom aliases stored in one [*Registry].
 	MaxAliases = 256
 
@@ -145,13 +149,8 @@ func WithLocation(loc *time.Location) RunOption {
 // via [time.LoadLocation]) instead of currentTime's location.
 func WithTimezone(name string) RunOption {
 	return func(cfg *runConfig) error {
-		if name == "" {
-			return &Error{
-				Kind:    ErrInvalidTimezone,
-				Op:      "runDate",
-				Value:   name,
-				Message: "timezone name must not be empty",
-			}
+		if err := validateTimezoneName("runDate", name); err != nil {
+			return err
 		}
 		cfg.tzName = name
 		cfg.loc = nil
@@ -160,10 +159,44 @@ func WithTimezone(name string) RunOption {
 	}
 }
 
+func validateTimezoneName(op, name string) error {
+	if name == "" {
+		return &Error{
+			Kind:    ErrInvalidTimezone,
+			Op:      op,
+			Message: "timezone name must not be empty",
+		}
+	}
+	if len(name) > MaxTimezoneLength {
+		snippet := truncateSnippet(name)
+		return &Error{
+			Kind:    ErrInvalidTimezone,
+			Op:      op,
+			Value:   snippet,
+			Message: fmt.Sprintf("timezone name length %d exceeds %d", len(name), MaxTimezoneLength),
+		}
+	}
+	for i := 0; i < len(name); i++ {
+		if name[i] < 0x21 || name[i] > 0x7e {
+			snippet := truncateSnippet(name)
+			return &Error{
+				Kind:    ErrInvalidTimezone,
+				Op:      op,
+				Value:   snippet,
+				Message: fmt.Sprintf("invalid timezone name %q", snippet),
+			}
+		}
+	}
+	return nil
+}
+
 func (c *runConfig) resolveLocation(currentTime time.Time) (*time.Location, error) {
 	if c.hasTZ {
 		if c.loc != nil {
 			return c.loc, nil
+		}
+		if err := validateTimezoneName("runDate", c.tzName); err != nil {
+			return nil, err
 		}
 		loc, err := time.LoadLocation(c.tzName)
 		if err != nil {
@@ -498,12 +531,8 @@ func (e *Expression) IsDue(currentTime time.Time) bool {
 //
 // PHP equivalent: Cron\CronExpression::isDue($currentTime, $timeZone).
 func (e *Expression) IsDueIn(currentTime time.Time, timezone string) (bool, error) {
-	if timezone == "" {
-		return false, &Error{
-			Kind:    ErrInvalidTimezone,
-			Op:      "isDue",
-			Message: "timezone name must not be empty",
-		}
+	if err := validateTimezoneName("isDue", timezone); err != nil {
+		return false, err
 	}
 	loc, err := time.LoadLocation(timezone)
 	if err != nil {
