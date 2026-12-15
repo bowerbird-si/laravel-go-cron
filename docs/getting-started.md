@@ -4,7 +4,7 @@ Install `laravel-go-cron`, parse your first five-field cron expression in Go, an
 
 ## Prerequisites
 
-- Go 1.27 or newer (see `go.mod` for the minimum tested toolchain).
+- Go 1.27 or newer (see `go.mod` for the minimum tested toolchain). The root `cron` package also builds and passes tests on 32-bit `GOARCH=386`; the `laravelcron` adapter requires 64-bit targets because `go.laravel.com@v0.3.0/pagination` overflows 32-bit `int`.
 - IANA timezone data on your host or `_ "time/tzdata"` imported in your binary when evaluating named timezones (`go.laravel.com/date` already embeds `time/tzdata`).
 
 ## Installation

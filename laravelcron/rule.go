@@ -2,13 +2,15 @@ package laravelcron
 
 import (
 	"context"
+	"reflect"
+	"strings"
 
 	cron "github.com/bowerbird-si/laravel-go-cron"
 	"go.laravel.com/validation"
 )
 
-// ValidationRule validates that a string field contains a valid five-field cron
-// expression or registered @-macro alias.
+// ValidationRule validates that a string (or defined string type) field
+// contains a valid five-field cron expression or registered @-macro alias.
 //
 // Attach it to form fields in your form's Rules method:
 //
@@ -48,10 +50,12 @@ func (r ValidationRule) WithRegistry(reg *cron.Registry) ValidationRule {
 	return r
 }
 
-// Validate checks that field carries a valid cron expression string. Missing,
-// nil, or blank values are skipped unless paired with rule.Required.
+// Validate checks that field carries a valid cron expression string (or defined
+// string type). Missing, nil, or blank string values are skipped unless paired
+// with rule.Required; non-string values (including empty slices or maps) fail
+// validation.
 func (r ValidationRule) Validate(ctx context.Context, field validation.Field) error {
-	if field.Empty() {
+	if !field.Present || field.Value == nil {
 		return nil
 	}
 
@@ -70,12 +74,38 @@ func (r ValidationRule) Validate(ctx context.Context, field validation.Field) er
 		}
 	}
 
-	text, ok := field.Value.(string)
+	text, isNil, ok := extractStringValue(field.Value)
+	if isNil {
+		return nil
+	}
 	if !ok {
 		return field.Fail(msg)
+	}
+	if strings.TrimSpace(text) == "" {
+		return nil
 	}
 	if !reg.IsValid(text) {
 		return field.Fail(msg)
 	}
 	return nil
+}
+
+func extractStringValue(v any) (text string, isNil bool, ok bool) {
+	if v == nil {
+		return "", true, false
+	}
+	if s, isStr := v.(string); isStr {
+		return s, false, true
+	}
+	rv := reflect.ValueOf(v)
+	for rv.Kind() == reflect.Pointer {
+		if rv.IsNil() {
+			return "", true, false
+		}
+		rv = rv.Elem()
+	}
+	if rv.Kind() == reflect.String {
+		return rv.String(), false, true
+	}
+	return "", false, false
 }

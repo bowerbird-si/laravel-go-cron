@@ -244,4 +244,44 @@ func TestValidationRuleEndToEndHTTP(t *testing.T) {
 	); err != nil || len(errs) == 0 {
 		t.Errorf("standalone invalid = (errs=%v, err=%v), want validation failure", errs, err)
 	}
+
+	// Defined string type passes when valid and fails when invalid
+	type cronSpec string
+	var typedForm struct {
+		Spec cronSpec `json:"spec"`
+	}
+	typedForm.Spec = "@daily"
+	if errs, err := validation.Validate(context.Background(), &typedForm,
+		rule.Field(&typedForm.Spec, laravelcron.Rule().WithRegistry(reg)),
+	); err != nil || len(errs) != 0 {
+		t.Errorf("defined string type @daily failed: errs=%v err=%v", errs, err)
+	}
+	typedForm.Spec = "bad"
+	if errs, err := validation.Validate(context.Background(), &typedForm,
+		rule.Field(&typedForm.Spec, laravelcron.Rule().WithRegistry(reg)),
+	); err != nil || len(errs) == 0 {
+		t.Errorf("defined string type bad = (errs=%v, err=%v), want failure", errs, err)
+	}
+
+	// Nil *string is skipped on optional field; empty slice and empty map fail validation
+	var ptrForm struct {
+		Optional *string `json:"optional"`
+		AnyField any     `json:"any_field"`
+	}
+	ptrForm.Optional = nil
+	ptrForm.AnyField = nil
+	if errs, err := validation.Validate(context.Background(), &ptrForm,
+		rule.Field(&ptrForm.Optional, laravelcron.Rule().WithRegistry(reg)),
+		rule.Field(&ptrForm.AnyField, laravelcron.Rule().WithRegistry(reg)),
+	); err != nil || len(errs) != 0 {
+		t.Errorf("nil optional fields failed: errs=%v err=%v", errs, err)
+	}
+	for _, nonStr := range []any{[]string{}, map[string]any{}, 0, false} {
+		ptrForm.AnyField = nonStr
+		if errs, err := validation.Validate(context.Background(), &ptrForm,
+			rule.Field(&ptrForm.AnyField, laravelcron.Rule().WithRegistry(reg)),
+		); err != nil || len(errs) == 0 {
+			t.Errorf("non-string optional value %#v = (errs=%v, err=%v), want failure", nonStr, errs, err)
+		}
+	}
 }

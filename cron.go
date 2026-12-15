@@ -4,7 +4,6 @@ package cron
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 )
@@ -168,11 +167,12 @@ func (c *runConfig) resolveLocation(currentTime time.Time) (*time.Location, erro
 		}
 		loc, err := time.LoadLocation(c.tzName)
 		if err != nil {
+			snippet := truncateSnippet(c.tzName)
 			return nil, &Error{
 				Kind:    ErrInvalidTimezone,
 				Op:      "runDate",
-				Value:   c.tzName,
-				Message: fmt.Sprintf("unknown timezone %q", c.tzName),
+				Value:   snippet,
+				Message: fmt.Sprintf("unknown timezone %q", snippet),
 				Err:     err,
 			}
 		}
@@ -266,13 +266,14 @@ func ValidateField(pos FieldPosition, value string) error {
 		}
 	}
 	if !spec.validate(value) {
+		snippet := truncateSnippet(value)
 		return &Error{
 			Kind:        ErrInvalidField,
 			Op:          "validate",
 			Position:    pos,
 			HasPosition: true,
-			Value:       value,
-			Message:     fmt.Sprintf("invalid CRON field value %q at position %d", value, int(pos)),
+			Value:       snippet,
+			Message:     fmt.Sprintf("invalid CRON field value %q at position %d", snippet, int(pos)),
 		}
 	}
 	return nil
@@ -283,21 +284,23 @@ func parseParts(value, original string) ([5]string, error) {
 	split := splitASCIIWhitespace(value)
 
 	if len(split) < 5 {
+		snippet := truncateSnippet(original)
 		return parts, &Error{
 			Kind:    ErrInvalidExpression,
 			Op:      "parse",
-			Value:   original,
-			Message: fmt.Sprintf("%q is not a valid CRON expression", original),
+			Value:   snippet,
+			Message: fmt.Sprintf("%q is not a valid CRON expression", snippet),
 		}
 	}
 
 	// Reject '?' in minute (0), hour (1), or month (3), or in both day (2) and weekday (4).
 	if split[0] == "?" || split[1] == "?" || split[3] == "?" || (split[2] == "?" && split[4] == "?") {
+		snippet := truncateSnippet(original)
 		return parts, &Error{
 			Kind:    ErrInvalidExpression,
 			Op:      "parse",
-			Value:   original,
-			Message: fmt.Sprintf("%q is not a valid CRON expression", original),
+			Value:   snippet,
+			Message: fmt.Sprintf("%q is not a valid CRON expression", snippet),
 		}
 	}
 
@@ -381,8 +384,9 @@ func (e *Expression) MaxIterations() int {
 }
 
 // WithPart returns a new [*Expression] with the field at pos replaced by value.
-// The original expression is not modified. It validates value against pos and
-// enforces the question-mark exclusivity rule between Day and Weekday.
+// The original expression is not modified. It validates value against pos,
+// enforces the question-mark exclusivity rule between Day and Weekday, and
+// ensures the resulting canonical expression stays within [MaxExpressionLength].
 //
 // PHP equivalent: Cron\CronExpression::setPart($position, $value).
 func (e *Expression) WithPart(pos FieldPosition, value string) (*Expression, error) {
@@ -399,6 +403,16 @@ func (e *Expression) WithPart(pos FieldPosition, value string) (*Expression, err
 			HasPosition: true,
 			Value:       value,
 			Message:     "cannot set '?' on both day-of-month and day-of-week",
+		}
+	}
+	totalLen := len(next[0]) + len(next[1]) + len(next[2]) + len(next[3]) + len(next[4]) + 4
+	if totalLen > MaxExpressionLength {
+		return nil, &Error{
+			Kind:        ErrInvalidExpression,
+			Op:          "withPart",
+			Position:    pos,
+			HasPosition: true,
+			Message:     fmt.Sprintf("resulting expression length %d exceeds %d", totalLen, MaxExpressionLength),
 		}
 	}
 	return &Expression{
@@ -427,7 +441,8 @@ func (e *Expression) WithMaxIterations(n int) (*Expression, error) {
 }
 
 // IsDue reports whether the cron expression is due at currentTime (ignoring
-// seconds and subseconds) in currentTime's timezone.
+// seconds and subseconds) in currentTime's timezone. Evaluates directly in O(1)
+// time without searching future dates.
 //
 // PHP equivalent: Cron\CronExpression::isDue($currentTime).
 func (e *Expression) IsDue(currentTime time.Time) bool {
@@ -436,11 +451,46 @@ func (e *Expression) IsDue(currentTime time.Time) bool {
 		loc = time.UTC
 	}
 	truncated := truncateToMinuteInLocation(currentTime, loc)
-	next, err := e.runDate(truncated, 0, false, true, loc)
-	if err != nil {
+
+	if e.parts[Month] != "*" && !monthSpec.isSatisfiedBy(truncated, e.parts[Month], false) {
 		return false
 	}
-	return next.Unix() == truncated.Unix()
+
+	domPart := e.parts[Day]
+	dowPart := e.parts[Weekday]
+	switch {
+	case domPart != "*" && dowPart != "*":
+		switch {
+		case domPart == "?":
+			if !weekdaySpec.isSatisfiedBy(truncated, dowPart, false) {
+				return false
+			}
+		case dowPart == "?":
+			if !daySpec.isSatisfiedBy(truncated, domPart, false) {
+				return false
+			}
+		default:
+			if !daySpec.isSatisfiedBy(truncated, domPart, false) && !weekdaySpec.isSatisfiedBy(truncated, dowPart, false) {
+				return false
+			}
+		}
+	case domPart != "*":
+		if !daySpec.isSatisfiedBy(truncated, domPart, false) {
+			return false
+		}
+	case dowPart != "*":
+		if !weekdaySpec.isSatisfiedBy(truncated, dowPart, false) {
+			return false
+		}
+	}
+
+	if e.parts[Hour] != "*" && !hourSpec.isSatisfiedBy(truncated, e.parts[Hour], false) {
+		return false
+	}
+	if e.parts[Minute] != "*" && !minuteSpec.isSatisfiedBy(truncated, e.parts[Minute], false) {
+		return false
+	}
+	return true
 }
 
 // IsDueIn reports whether the cron expression is due at currentTime evaluated in
@@ -452,17 +502,17 @@ func (e *Expression) IsDueIn(currentTime time.Time, timezone string) (bool, erro
 		return false, &Error{
 			Kind:    ErrInvalidTimezone,
 			Op:      "isDue",
-			Value:   timezone,
 			Message: "timezone name must not be empty",
 		}
 	}
 	loc, err := time.LoadLocation(timezone)
 	if err != nil {
+		snippet := truncateSnippet(timezone)
 		return false, &Error{
 			Kind:    ErrInvalidTimezone,
 			Op:      "isDue",
-			Value:   timezone,
-			Message: fmt.Sprintf("unknown timezone %q", timezone),
+			Value:   snippet,
+			Message: fmt.Sprintf("unknown timezone %q", snippet),
 			Err:     err,
 		}
 	}
@@ -584,72 +634,133 @@ func (e *Expression) runDate(currentTime time.Time, nth int, invert, allowCurren
 	currentDate := truncateToMinuteInLocation(currentTime, loc)
 
 	// When both day-of-month and day-of-week are non-wildcard, evaluate DOM and DOW
-	// branches independently with OR semantics (matching CronExpression::getRunDate).
+	// branches with OR semantics, deduplicating overlapping instants and ordering
+	// chronologically by UTC instant (so nth never double-counts overlaps or reverses
+	// DST fall-back folds).
 	domPart := e.parts[Day]
 	dowPart := e.parts[Weekday]
 	if domPart != "*" && dowPart != "*" {
-		var domDates, dowDates []time.Time
-
-		if domPart != "?" {
-			domExpr := &Expression{
-				parts:         [5]string{e.parts[Minute], e.parts[Hour], domPart, e.parts[Month], "*"},
-				maxIterations: e.maxIterations,
-			}
-			domDates = domExpr.multipleRunDates(nth+1, currentDate, invert, allowCurrent, loc)
-		}
-
-		if dowPart != "?" {
+		if domPart == "?" {
 			dowExpr := &Expression{
 				parts:         [5]string{e.parts[Minute], e.parts[Hour], "*", e.parts[Month], dowPart},
 				maxIterations: e.maxIterations,
 			}
-			dowDates = dowExpr.multipleRunDates(nth+1, currentDate, invert, allowCurrent, loc)
+			return dowExpr.runDate(currentDate, nth, invert, allowCurrent, loc)
+		}
+		if dowPart == "?" {
+			domExpr := &Expression{
+				parts:         [5]string{e.parts[Minute], e.parts[Hour], domPart, e.parts[Month], "*"},
+				maxIterations: e.maxIterations,
+			}
+			return domExpr.runDate(currentDate, nth, invert, allowCurrent, loc)
 		}
 
-		combined := make([]time.Time, 0, len(domDates)+len(dowDates))
-		combined = append(combined, domDates...)
-		combined = append(combined, dowDates...)
-
-		slices.SortFunc(combined, func(a, b time.Time) int {
-			if c := strings.Compare(a.Format("2006-01-02 15:04:05"), b.Format("2006-01-02 15:04:05")); c != 0 {
-				return c
-			}
-			if a.Before(b) {
-				return -1
-			}
-			if a.After(b) {
-				return 1
-			}
-			return 0
-		})
-		if invert {
-			slices.Reverse(combined)
+		domExpr := &Expression{
+			parts:         [5]string{e.parts[Minute], e.parts[Hour], domPart, e.parts[Month], "*"},
+			maxIterations: e.maxIterations,
+		}
+		dowExpr := &Expression{
+			parts:         [5]string{e.parts[Minute], e.parts[Hour], "*", e.parts[Month], dowPart},
+			maxIterations: e.maxIterations,
 		}
 
-		if nth >= len(combined) {
-			return time.Time{}, &Error{
-				Kind:    ErrImpossibleExpression,
-				Op:      "runDate",
-				Value:   e.Expression(),
-				Message: "impossible CRON expression",
+		var (
+			domCand, dowCand time.Time
+			domOK, dowOK     bool
+			domDone, dowDone bool
+			domCur           = currentDate
+			dowCur           = currentDate
+			domAllow         = allowCurrent
+			dowAllow         = allowCurrent
+		)
+
+		fetchDOM := func() {
+			if domOK || domDone {
+				return
+			}
+			t, err := domExpr.runDate(domCur, 0, invert, domAllow, loc)
+			if err != nil {
+				domDone = true
+				return
+			}
+			domCand = t
+			domCur = t
+			domAllow = false
+			domOK = true
+		}
+		fetchDOW := func() {
+			if dowOK || dowDone {
+				return
+			}
+			t, err := dowExpr.runDate(dowCur, 0, invert, dowAllow, loc)
+			if err != nil {
+				dowDone = true
+				return
+			}
+			dowCand = t
+			dowCur = t
+			dowAllow = false
+			dowOK = true
+		}
+
+		var chosen time.Time
+		for step := 0; step <= nth; step++ {
+			fetchDOM()
+			fetchDOW()
+			if !domOK && !dowOK {
+				return time.Time{}, &Error{
+					Kind:    ErrImpossibleExpression,
+					Op:      "runDate",
+					Value:   truncateSnippet(e.Expression()),
+					Message: "impossible CRON expression",
+				}
+			}
+			switch {
+			case domOK && !dowOK:
+				chosen = domCand
+				domOK = false
+			case !domOK && dowOK:
+				chosen = dowCand
+				dowOK = false
+			case domCand.Equal(dowCand):
+				// Deduplicate overlapping DOM and DOW matches.
+				chosen = domCand
+				domOK = false
+				dowOK = false
+			case (!invert && domCand.Before(dowCand)) || (invert && domCand.After(dowCand)):
+				chosen = domCand
+				domOK = false
+			default:
+				chosen = dowCand
+				dowOK = false
 			}
 		}
-		return combined[nth], nil
+		return chosen, nil
 	}
 
-	// Build active (non-wildcard) field list in evaluation order.
+	// Build active (non-wildcard) field list in evaluation order and pre-expand
+	// hour/minute lists once so search iterations do zero per-step parsing.
 	type activeField struct {
-		spec fieldSpec
-		part string
+		spec        fieldSpec
+		part        string
+		preExpanded []int
 	}
 	active := make([]activeField, 0, 5)
+	var expandedMinutes []int
 	for _, pos := range evalOrder {
 		part := e.parts[pos]
 		if part == "*" {
 			continue
 		}
 		spec, _ := specForPosition(pos)
-		active = append(active, activeField{spec: spec, part: part})
+		var expanded []int
+		if pos == Hour || pos == Minute {
+			expanded = spec.expandRange(part)
+			if pos == Minute {
+				expandedMinutes = expanded
+			}
+		}
+		active = append(active, activeField{spec: spec, part: part, preExpanded: expanded})
 	}
 
 	minutePart := e.parts[Minute]
@@ -664,7 +775,7 @@ func (e *Expression) runDate(currentTime time.Time, nth int, invert, allowCurren
 		matchedAll := true
 		for _, af := range active {
 			if !af.spec.isSatisfiedBy(nextRun, af.part, invert) {
-				nextRun = af.spec.increment(nextRun, invert, af.part)
+				nextRun = af.spec.increment(nextRun, invert, af.part, af.preExpanded)
 				matchedAll = false
 				break
 			}
@@ -677,7 +788,7 @@ func (e *Expression) runDate(currentTime time.Time, nth int, invert, allowCurren
 			if allowCurrent || !nextRun.Equal(currentDate) {
 				remainingSkip--
 			}
-			nextRun = minuteSpec.increment(nextRun, invert, minutePart)
+			nextRun = minuteSpec.increment(nextRun, invert, minutePart, expandedMinutes)
 			continue
 		}
 
@@ -687,7 +798,7 @@ func (e *Expression) runDate(currentTime time.Time, nth int, invert, allowCurren
 	return time.Time{}, &Error{
 		Kind:    ErrImpossibleExpression,
 		Op:      "runDate",
-		Value:   e.Expression(),
+		Value:   truncateSnippet(e.Expression()),
 		Message: "impossible CRON expression",
 	}
 }

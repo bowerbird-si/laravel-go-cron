@@ -254,7 +254,7 @@ tests = [
 id = "field.custom_factory"
 upstream = "FieldFactoryInterface / FieldInterface custom field factory injection"
 status = "diverged"
-reason = "Uses a fixed, typed five-field parser and evaluator instead of PHP's runtime FieldFactoryInterface/FieldInterface injection."
+reason = "Uses a fixed, typed five-field parser/evaluator and cron.ValidateField instead of PHP's runtime FieldFactoryInterface, FieldInterface, and public *Field helper classes."
 tests = [
   "cron_test.go::TestParseAndParts",
   "cron_test.go::TestValidation",

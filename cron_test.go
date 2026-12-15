@@ -710,3 +710,150 @@ func TestBoundsAndConcurrencySafety(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestDOMAndDOWUnionNthDeduplicationAndFoldOrdering(t *testing.T) {
+	t.Parallel()
+
+	// 2026-01-01 is both day 1 AND Thursday (4). WithAllowCurrent(true) must
+	// not return 2026-01-01 twice for nth=0 and nth=1.
+	expr, err := cron.Parse("0 0 1 * 4")
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	n0, err := expr.NextRunDate(start, cron.WithAllowCurrent(true), cron.WithNth(0))
+	if err != nil || n0.Format(time.RFC3339) != "2026-01-01T00:00:00Z" {
+		t.Errorf("nth=0 = %v (%v), want 2026-01-01T00:00:00Z", n0, err)
+	}
+	n1, err := expr.NextRunDate(start, cron.WithAllowCurrent(true), cron.WithNth(1))
+	if err != nil || n1.Format(time.RFC3339) != "2026-01-08T00:00:00Z" {
+		t.Errorf("nth=1 = %v (%v), want 2026-01-08T00:00:00Z", n1, err)
+	}
+
+	// London fall-back on 2020-10-25 (Sunday): 25th AND Sunday both match every 15 min.
+	// Increasing nth must strictly advance by chronological UTC instant across the fold.
+	london := mustLoadLocation(t, "Europe/London")
+	fallExpr, err := cron.Parse("*/15 * 25 * 0")
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	foldStart := mustExactTime(t, "2020-10-25 00:45+01:00", london)
+	var prev time.Time
+	for nth := range 10 {
+		got, err := fallExpr.NextRunDate(foldStart, cron.WithNth(nth))
+		if err != nil {
+			t.Fatalf("nth=%d failed: %v", nth, err)
+		}
+		if !prev.IsZero() && !got.After(prev) {
+			t.Errorf("nth=%d (%s, unix=%d) did not advance past nth=%d (%s, unix=%d)",
+				nth, got.Format(time.RFC3339), got.Unix(), nth-1, prev.Format(time.RFC3339), prev.Unix())
+		}
+		prev = got
+	}
+}
+
+func TestAliasToAliasStoresCanonicalExpression(t *testing.T) {
+	t.Parallel()
+
+	reg := cron.NewRegistry()
+	if err := reg.RegisterAlias("@close", "@daily"); err != nil {
+		t.Fatalf("RegisterAlias(@close, @daily) failed: %v", err)
+	}
+	if got := reg.Aliases()["@close"]; got != "0 0 * * *" {
+		t.Errorf("Aliases[@close] = %q, want %q", got, "0 0 * * *")
+	}
+	parsed, err := reg.Parse("@close")
+	if err != nil {
+		t.Fatalf("Parse(@close) failed: %v", err)
+	}
+	if parsed.Expression() != "0 0 * * *" {
+		t.Errorf("Expression() = %q, want %q", parsed.Expression(), "0 0 * * *")
+	}
+
+	// Custom-to-custom chain remains parseable even after the source alias is unregistered.
+	if err := reg.RegisterAlias("@second", "@close"); err != nil {
+		t.Fatalf("RegisterAlias(@second, @close) failed: %v", err)
+	}
+	if removed, err := reg.UnregisterAlias("@close"); err != nil || !removed {
+		t.Fatalf("UnregisterAlias(@close) = (%v, %v)", removed, err)
+	}
+	if parsed2, err := reg.Parse("@second"); err != nil || parsed2.Expression() != "0 0 * * *" {
+		t.Errorf("Parse(@second) = (%v, %v), want 0 0 * * *", parsed2, err)
+	}
+}
+
+func TestBoundedErrorTruncationAndWithPartLengthRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	huge := strings.Repeat("a", 1<<20) // 1 MiB
+	err := cron.ValidateField(cron.Minute, huge)
+	if !errors.Is(err, cron.ErrInvalidField) {
+		t.Fatalf("ValidateField huge err = %v, want ErrInvalidField", err)
+	}
+	if len(err.Error()) > 256 {
+		t.Errorf("ValidateField error message not truncated: len=%d", len(err.Error()))
+	}
+
+	reg := cron.NewRegistry()
+	if reg.SupportsAlias("@" + huge) {
+		t.Error("SupportsAlias(huge) = true, want false")
+	}
+	if removed, err := reg.UnregisterAlias("@" + huge); err != nil || removed {
+		t.Errorf("UnregisterAlias(huge) = (%v, %v), want (false, nil)", removed, err)
+	}
+	if err := reg.RegisterAlias("@"+huge, "* * * * *"); !errors.Is(err, cron.ErrInvalidAlias) || len(err.Error()) > 256 {
+		t.Errorf("RegisterAlias(huge) err = %v (len=%d)", err, len(err.Error()))
+	}
+
+	// Build a valid 1,023-byte expression (<= MaxExpressionLength), then verify WithPart
+	// refuses to produce an expression that exceeds MaxExpressionLength.
+	field255 := strings.Repeat("1,", 127) + "1" // 255 bytes, 128 items (valid for minute, hour, day, month)
+	field253 := strings.Repeat("1,", 126) + "1" // 253 bytes, 127 items
+	nearMaxExpr := field255 + " " + field255 + " " + field255 + " " + field253 + " *"
+	parsed, err := cron.Parse(nearMaxExpr)
+	if err != nil {
+		t.Fatalf("Parse(nearMaxExpr len=%d) failed: %v", len(nearMaxExpr), err)
+	}
+	if _, err := parsed.WithPart(cron.Weekday, field255); !errors.Is(err, cron.ErrInvalidExpression) {
+		t.Errorf("WithPart exceeding MaxExpressionLength err = %v, want ErrInvalidExpression", err)
+	}
+}
+
+func TestStepBoundsAndDocumentedEdgeCases(t *testing.T) {
+	t.Parallel()
+
+	// Architecture-independent 32-bit step bounds
+	if !cron.IsValid("*/2147483647 * * * *") {
+		t.Error("expected */2147483647 to be valid")
+	}
+	if cron.IsValid("*/3000000000 * * * *") {
+		t.Error("expected */3000000000 (> MaxInt32) to be rejected on all architectures")
+	}
+	if cron.IsValid("*/+2 * * * *") {
+		t.Error("expected signed step */+2 to be rejected")
+	}
+	// Malformed DOW suffix with valid minute (distinct from 990-minute fixture)
+	if cron.IsValid("0 14 * * mon-fri0345345") {
+		t.Error("expected malformed DOW suffix mon-fri0345345 to be rejected")
+	}
+
+	// Short-month 31W skips February instead of rolling into March
+	expr31W, err := cron.Parse("0 0 31W * *")
+	if err != nil {
+		t.Fatalf("Parse(0 0 31W * *) failed: %v", err)
+	}
+	next31W, err := expr31W.NextRunDate(time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC))
+	if err != nil || next31W.Format(time.RFC3339) != "2026-03-31T00:00:00Z" {
+		t.Errorf("31W from Feb 1, 2026 = %v (%v), want 2026-03-31T00:00:00Z", next31W, err)
+	}
+
+	// SUN-2 evaluates Sunday through Tuesday (0-2)
+	exprSun2, err := cron.Parse("0 0 * * SUN-2")
+	if err != nil {
+		t.Fatalf("Parse(0 0 * * SUN-2) failed: %v", err)
+	}
+	nextSun2, err := exprSun2.NextRunDate(time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC))
+	if err != nil || nextSun2.Format(time.RFC3339) != "2026-02-02T00:00:00Z" {
+		t.Errorf("SUN-2 from Feb 1, 2026 = %v (%v), want 2026-02-02T00:00:00Z", nextSun2, err)
+	}
+}

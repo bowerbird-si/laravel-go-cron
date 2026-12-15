@@ -282,18 +282,16 @@ func isDigitsOnly(s string) bool {
 }
 
 func parseUnsignedInt(s string) (int, bool) {
-	if !isDigitsOnly(s) {
+	if !isDigitsOnly(s) || len(s) > 10 {
 		return 0, false
 	}
-	// Reject absurdly long digit sequences to avoid overflow surprises.
-	if len(s) > 10 {
-		return 0, false
-	}
-	n, err := strconv.Atoi(s)
+	// Parse within signed 32-bit range so 32-bit (386) and 64-bit architectures
+	// accept identical numeric and step bounds (0..2147483647).
+	n, err := strconv.ParseInt(s, 10, 32)
 	if err != nil || n < 0 {
 		return 0, false
 	}
-	return n, true
+	return int(n), true
 }
 
 func isValidStep(s string) bool {
@@ -304,7 +302,8 @@ func isValidStep(s string) bool {
 	if s[0] == '0' {
 		return false
 	}
-	n, err := strconv.Atoi(s)
+	// Use 32-bit bound so step validation is identical on 32-bit and 64-bit targets.
+	n, err := strconv.ParseInt(s, 10, 32)
 	if err != nil || n <= 0 {
 		return false
 	}
@@ -716,8 +715,9 @@ func setWallTime(year int, month time.Month, day, hour, minute int, loc *time.Lo
 
 // increment advances (or retreats when invert is true) t to the next candidate
 // instant for this field, faithfully matching dragonmantank/cron-expression's
-// DST-safe stepping behavior.
-func (s fieldSpec) increment(t time.Time, invert bool, part string) time.Time {
+// DST-safe stepping behavior. Precomputed expandedHours / expandedMinutes avoid
+// repeated parsing inside tight search loops.
+func (s fieldSpec) increment(t time.Time, invert bool, part string, preExpanded []int) time.Time {
 	switch s.pos {
 	case Month:
 		if !invert {
@@ -732,10 +732,10 @@ func (s fieldSpec) increment(t time.Time, invert bool, part string) time.Time {
 		return setWallTime(t.Year(), t.Month(), t.Day()-1, 23, 59, t.Location())
 
 	case Hour:
-		return s.incrementHour(t, invert, part)
+		return s.incrementHour(t, invert, part, preExpanded)
 
 	case Minute:
-		return s.incrementMinute(t, invert, part)
+		return s.incrementMinute(t, invert, part, preExpanded)
 	}
 	return t
 }
@@ -761,7 +761,7 @@ func setTimeHour(t time.Time, invert bool, originalUnix int64) time.Time {
 	return t
 }
 
-func (s fieldSpec) incrementHour(t time.Time, invert bool, part string) time.Time {
+func (s fieldSpec) incrementHour(t time.Time, invert bool, part string, hours []int) time.Time {
 	originalUnix := t.Unix()
 
 	if part == "" || part == "*" {
@@ -773,7 +773,9 @@ func (s fieldSpec) incrementHour(t time.Time, invert bool, part string) time.Tim
 		return setTimeHour(t, invert, originalUnix)
 	}
 
-	hours := s.expandRange(part)
+	if hours == nil {
+		hours = s.expandRange(part)
+	}
 	if len(hours) == 0 {
 		if invert {
 			t = t.Add(-time.Hour)
@@ -861,7 +863,7 @@ func (s fieldSpec) incrementHour(t time.Time, invert bool, part string) time.Tim
 	return t
 }
 
-func (s fieldSpec) incrementMinute(t time.Time, invert bool, part string) time.Time {
+func (s fieldSpec) incrementMinute(t time.Time, invert bool, part string, minutes []int) time.Time {
 	if part == "" || part == "*" {
 		if invert {
 			return t.Add(-time.Minute)
@@ -869,7 +871,9 @@ func (s fieldSpec) incrementMinute(t time.Time, invert bool, part string) time.T
 		return t.Add(time.Minute)
 	}
 
-	minutes := s.expandRange(part)
+	if minutes == nil {
+		minutes = s.expandRange(part)
+	}
 	if len(minutes) == 0 {
 		if invert {
 			return t.Add(-time.Minute)

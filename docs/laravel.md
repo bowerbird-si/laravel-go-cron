@@ -65,8 +65,9 @@ func (f *ScheduleForm) Rules() validation.Rules {
 }
 ```
 
-- Missing, null, or blank fields are skipped unless paired with `rule.Required`, matching Laravel for Go's standard validation rules.
-- Non-string values fail validation cleanly.
+- Accepts `string`, defined string types (such as `type CronSpec string`), and pointers to them.
+- Missing, `nil`, or blank string fields are skipped unless paired with `rule.Required`, matching Laravel for Go's standard validation rules.
+- Non-string values (including numbers, booleans, empty slices, and empty maps) fail validation cleanly.
 - Custom aliases registered in `laravelcron.Config.Aliases` are accepted automatically.
 - Override the message per field with `laravelcron.Rule().Message(":attribute is not a valid schedule.")`.
 - Use `laravelcron.Rule().WithRegistry(reg)` to validate against an explicit `*cron.Registry` without a registered `laravelcron.Package`.

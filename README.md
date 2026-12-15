@@ -62,9 +62,12 @@ Every ability is listed in [`parity.toml`](https://github.com/bowerbird-si/larav
 ## Differences from PHP
 
 - **Day-of-month `LW` (`field.dom.last_weekday`):** PHP `dragonmantank/cron-expression` v3.6.1 casts `'L'` to `0` when evaluating `LW` and rolls into the previous month (`dragonmantank/cron-expression#168`). This port evaluates the actual last weekday (Monday through Friday) of the month.
-- **Custom field factories (`field.custom_factory`):** PHP allows injecting a custom `FieldFactoryInterface` / `FieldInterface`. This port uses a fixed, typed five-field parser and evaluator.
-- **Immutability and concurrency-safe aliases:** `*cron.Expression` values are immutable (`WithPart` and `WithMaxIterations` return a new `*Expression`), and custom aliases live on a concurrency-safe `*cron.Registry` (or per-application `laravelcron.Package`) instead of mutable process-wide globals.
-- **Hard parsing and iteration bounds:** Inputs are bounded (`MaxExpressionLength = 1024`, `MaxFieldLength = 256`, `MaxListItems = 128`, `MaxAllowedIterations = 100_000`, `MaxMultipleRunDates = 10_000`, `MaxAliasLength = 64`, `MaxAliases = 256`) so untrusted inputs cannot cause unbounded memory or CPU use.
+- **Custom field factories and field classes (`field.custom_factory`):** PHP exposes `FieldFactoryInterface`, `FieldInterface`, and concrete `*Field` classes for runtime injection. This port uses a fixed, typed five-field parser/evaluator and `cron.ValidateField`.
+- **DOM+DOW union ordering, deduplication, and iteration budget:** When both day-of-month and day-of-week are restricted, PHP's `getRunDate` merges both branches without deduplicating overlapping timestamps, sorts by wall-clock string (which can reorder DST fall-back folds across `nth`), and resets each branch to the default 1000-iteration budget. This port merges both branches chronologically by UTC instant, deduplicates overlapping matches so `WithNth` always selects the distinct `nth`-th run, and propagates the expression's configured `MaxIterations` budget to both branches.
+- **Short-month `<day>W`, `SUN-2`, and signed steps:** In months shorter than `<day>` (for example `31W` in February), PHP rolls the date into the next month via `DateTime::createFromFormat` while this port skips months without that day. For `SUN-2`, PHP fails to match because literal conversion runs after splitting on `-`, whereas this port evaluates Sunday through Tuesday (`0-2`). Signed step tokens like `*/+2` are rejected; steps must be unsigned 32-bit positive integers (`1..2147483647`).
+- **Immutability and concurrency-safe aliases:** `*cron.Expression` values are immutable (`WithPart` and `WithMaxIterations` return a new `*Expression`), and custom aliases live on a concurrency-safe `*cron.Registry` (or per-application `laravelcron.Package`) instead of mutable process-wide globals. Registering an alias pointing to another alias (for example `RegisterAlias("@close", "@daily")`) resolves and stores the canonical five-field expression so parsing always succeeds.
+- **Hard parsing and iteration bounds:** Inputs are bounded (`MaxExpressionLength = 1024`, `MaxFieldLength = 256`, `MaxListItems = 128`, `MaxAllowedIterations = 100_000`, `MaxMultipleRunDates = 10_000`, `MaxAliasLength = 64`, `MaxAliases = 256`), and rejected oversized inputs are truncated in error values so rejection allocates O(1) memory.
+- **32-bit target (`GOARCH=386`):** The dependency-free root `cron` package builds and passes all tests on `GOARCH=386`; `laravelcron` is excluded from `test-386` because `go.laravel.com@v0.3.0/pagination` overflows 32-bit `int`.
 
 ## Installation and configuration
 
@@ -88,7 +91,7 @@ See the [guide](https://github.com/bowerbird-si/laravel-go-cron/blob/main/docs/i
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-35 tests · 183 PHP fixtures · 2 fuzz targets (counted by `kit readme`)
+39 tests · 183 PHP fixtures · 2 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->

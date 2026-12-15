@@ -114,3 +114,14 @@ func newError(kind error, op, message string) *Error {
 		Message: message,
 	}
 }
+
+const maxErrorSnippetBytes = 64
+
+// truncateSnippet bounds untrusted input stored in Error.Value or formatted
+// into error messages so rejecting oversized inputs stays O(1) in memory.
+func truncateSnippet(s string) string {
+	if len(s) <= maxErrorSnippetBytes {
+		return s
+	}
+	return s[:maxErrorSnippetBytes] + "..."
+}

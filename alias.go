@@ -62,22 +62,25 @@ func (r *Registry) RegisterAlias(alias, expression string) error {
 		return newError(ErrInvalidOption, "registerAlias", "registry is nil")
 	}
 
-	if _, err := r.Parse(expression); err != nil {
-		return &Error{
-			Kind:    ErrInvalidExpression,
-			Op:      "registerAlias",
-			Value:   expression,
-			Message: fmt.Sprintf("the expression %q is invalid", expression),
-			Err:     err,
-		}
-	}
-
 	if !isValidAliasName(alias) {
+		snippet := truncateSnippet(alias)
 		return &Error{
 			Kind:    ErrInvalidAlias,
 			Op:      "registerAlias",
-			Value:   alias,
-			Message: fmt.Sprintf("the alias %q is invalid; it must start with '@' and contain only ASCII letters, digits, or '_'", alias),
+			Value:   snippet,
+			Message: fmt.Sprintf("the alias %q is invalid; it must start with '@' and contain only ASCII letters, digits, or '_'", snippet),
+		}
+	}
+
+	parsed, err := r.Parse(expression)
+	if err != nil {
+		snippet := truncateSnippet(expression)
+		return &Error{
+			Kind:    ErrInvalidExpression,
+			Op:      "registerAlias",
+			Value:   snippet,
+			Message: fmt.Sprintf("the expression %q is invalid", snippet),
+			Err:     err,
 		}
 	}
 
@@ -114,7 +117,9 @@ func (r *Registry) RegisterAlias(alias, expression string) error {
 	if r.custom == nil {
 		r.custom = make(map[string]string)
 	}
-	r.custom[shortcut] = expression
+	// Store the canonical five-field expression so alias-to-alias registration
+	// (for example RegisterAlias("@close", "@daily")) always parses reliably.
+	r.custom[shortcut] = parsed.Expression()
 	return nil
 }
 
@@ -126,6 +131,10 @@ func (r *Registry) RegisterAlias(alias, expression string) error {
 func (r *Registry) UnregisterAlias(alias string) (bool, error) {
 	if r == nil {
 		return false, newError(ErrInvalidOption, "unregisterAlias", "registry is nil")
+	}
+	// Bound length and ASCII syntax before case-folding to avoid allocating on oversized input.
+	if !isValidAliasName(alias) {
+		return false, nil
 	}
 
 	shortcut := strings.ToLower(alias)
@@ -153,6 +162,9 @@ func (r *Registry) UnregisterAlias(alias string) (bool, error) {
 //
 // PHP equivalent: Cron\CronExpression::supportsAlias($alias).
 func (r *Registry) SupportsAlias(alias string) bool {
+	if !isValidAliasName(alias) {
+		return false
+	}
 	shortcut := strings.ToLower(alias)
 	if _, ok := builtinAliases[shortcut]; ok {
 		return true
