@@ -65,7 +65,7 @@ Every ability is listed in [`parity.toml`](https://github.com/bowerbird-si/larav
 - **Short-month `<day>W`, `SUN-2`, and signed steps:** In months shorter than `<day>` (for example `31W` in February), PHP rolls the date into the next month via `DateTime::createFromFormat` while this port skips months without that day. For `SUN-2`, PHP fails to match because literal conversion runs after splitting on `-`, whereas this port evaluates Sunday through Tuesday (`0-2`). Signed step tokens like `*/+2` are rejected; steps must be unsigned 32-bit positive integers (`1..2147483647`).
 - **Immutability and concurrency-safe aliases:** `*cron.Expression` values are immutable (`WithPart` and `WithMaxIterations` return a new `*Expression`), and custom aliases live on a concurrency-safe `*cron.Registry` (or per-application `laravelcron.Package`) instead of mutable process-wide globals. Registering an alias pointing to another alias (for example `RegisterAlias("@close", "@daily")`) resolves and stores the canonical five-field expression so parsing always succeeds.
 - **Hard parsing and iteration bounds:** Inputs are bounded (`MaxExpressionLength = 1024`, `MaxFieldLength = 256`, `MaxListItems = 128`, `MaxAllowedIterations = 100_000`, `MaxMultipleRunDates = 10_000`, `MaxAliasLength = 64`, `MaxAliases = 256`), and rejected oversized inputs are truncated in error values so rejection allocates O(1) memory.
-- **32-bit target (`GOARCH=386`):** The dependency-free root `cron` package builds and passes all tests on `GOARCH=386`; `laravelcron` is excluded from `test-386` because `go.laravel.com@v0.3.0/pagination` overflows 32-bit `int`.
+- **32-bit target (`GOARCH=386`):** The dependency-free root `cron` package builds and passes all tests on `GOARCH=386`; `laravelcron` is excluded from `test-386` because `go.laravel.com@v0.7.0/pagination` overflows 32-bit `int`.
 
 ## Installation and configuration
 
@@ -85,7 +85,7 @@ See the [guide](https://github.com/bowerbird-si/laravel-go-cron/blob/main/docs/i
 <!-- kit:compatibility -->
 | Module | Framework | Lowest supported | Latest tested | Go |
 | --- | --- | --- | --- | --- |
-| `github.com/bowerbird-si/laravel-go-cron` | `go.laravel.com` v0.4.0 | v0.4.0 | v0.4.0 | 1.27 |
+| `github.com/bowerbird-si/laravel-go-cron` | `go.laravel.com` v0.7.0 | v0.7.0 | v0.7.0 | 1.27 |
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
